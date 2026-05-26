@@ -31,6 +31,27 @@ describe('settings store', () => {
     expect(settings.promptModel).toBe('gpt-5.4')
     expect(store.getPublicSettings().promptModel).toBe('gpt-5.4')
   })
+
+  it('defaults apiMode to images and persists updates across reads', () => {
+    const filePath = join(mkdtempSync(join(tmpdir(), 'pixai-settings-test-')), 'settings.json')
+    const store = new SettingsStore(filePath)
+
+    expect(store.getPublicSettings().apiMode).toBe('images')
+
+    const updated = store.update({ apiMode: 'responses' })
+    expect(updated.apiMode).toBe('responses')
+
+    const reopened = new SettingsStore(filePath)
+    expect(reopened.getPublicSettings().apiMode).toBe('responses')
+  })
+
+  it('ignores unknown apiMode values and falls back to the default', () => {
+    const store = createStore()
+
+    const settings = store.update({ apiMode: 'bogus' as never })
+
+    expect(settings.apiMode).toBe('images')
+  })
 })
 
 function createStore(): SettingsStore {

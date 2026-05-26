@@ -6,6 +6,9 @@ import {
   buildImageEditEndpoint,
   buildImageEndpoint,
   buildImageRequestBody,
+  buildResponsesEndpoint,
+  buildResponsesRequestBody,
+  DEFAULT_IMAGE_API_MODE,
   DEFAULT_IMAGE_MAX_RETRIES,
   DEFAULT_IMAGE_OUTPUT_FORMAT,
   MAX_IMAGE_MAX_RETRIES,
@@ -19,6 +22,7 @@ import type {
   GenerateImageResult,
   GenerationMode,
   GenerationRun,
+  ImageApiMode,
   ImageHistoryItem,
   ImageOutputFormat,
   ReferenceImage
@@ -119,7 +123,8 @@ export class ImageService {
       }, createdAt, elapsedMs(startedAtMs))
     }
 
-    const endpoint = generationMode === 'image-to-image' ? buildImageEditEndpoint(settings.baseURL) : buildImageEndpoint(settings.baseURL)
+    const endpoint = resolveEndpoint(settings.baseURL, settings.apiMode, generationMode)
+    const apiMode = settings.apiMode || DEFAULT_IMAGE_API_MODE
     const targetCount = Math.min(10, Math.max(1, input.n || 1))
     const requestControllers = Array.from({ length: targetCount }, () => ({ controller: new AbortController() }))
     this.activeRequests.set(run.id, requestControllers)
@@ -143,6 +148,7 @@ export class ImageService {
               model,
               endpoint,
               apiKey,
+              apiMode,
               referenceImages,
               requestSignal: controller.signal,
               requestIndex,
@@ -311,8 +317,12 @@ export class ImageService {
     input: GenerateImageInput,
     referenceImages: ReferenceImage[],
     scope: RequestAbortScope,
+    apiMode: ImageApiMode,
     diagnostics: ImageRequestDiagnostics = {}
   ): Promise<ImageRequestResult> {
+    if (apiMode === 'responses') {
+      return this.requestImageResponsesBatch(endpoint, apiKey, input, referenceImages, scope, diagnostics)
+    }
     if (referenceImages.length > 0) {
       return this.requestImageEditBatch(endpoint, apiKey, input, referenceImages, scope, diagnostics)
     }
@@ -339,6 +349,7 @@ export class ImageService {
           responseError: payload.error,
           responseBody: responseText,
           parseError,
+          retryAfterSeconds: extractRetryAfterSeconds(response, responseText),
           ...diagnostics
         })
       }
@@ -353,7 +364,7 @@ export class ImageService {
           diagnostics,
           streamed.timedOut ? 'stream-idle-timeout' : 'stream-empty'
         )
-        return this.requestImageBatch(endpoint, apiKey, disableStreaming(input), referenceImages, scope, nextDiagnostics)
+        return this.requestImageBatch(endpoint, apiKey, disableStreaming(input), referenceImages, scope, apiMode, nextDiagnostics)
       }
 
       const responseText = await response.text()
@@ -370,6 +381,7 @@ export class ImageService {
     model,
     endpoint,
     apiKey,
+    apiMode,
     referenceImages,
     requestSignal,
     requestIndex,
@@ -382,6 +394,7 @@ export class ImageService {
     model: string
     endpoint: string
     apiKey: string
+    apiMode: ImageApiMode
     referenceImages: ReferenceImage[]
     requestSignal: AbortSignal
     requestIndex: number
@@ -408,7 +421,8 @@ export class ImageService {
           apiKey,
           { ...input, model, n: 1, maxRetries },
           referenceImages,
-          attemptScope
+          attemptScope,
+          apiMode
         )
         const image = requestResult.images.at(-1)
         if (image) {
@@ -593,6 +607,76 @@ export class ImageService {
       const responseText = await response.text()
       const { payload } = this.parseResponse(responseText)
       return { images: payload.data || [], diagnostics }
+    } finally {
+      attempt.cleanup()
+    }
+  }
+
+  private async requestImageResponsesBatch(
+    endpoint: string,
+    apiKey: string,
+    input: GenerateImageInput,
+    referenceImages: ReferenceImage[],
+    scope: RequestAbortScope,
+    diagnostics: ImageRequestDiagnostics = {}
+  ): Promise<ImageRequestResult> {
+    const references = referenceImages
+      .map(referenceImageToDataUrl)
+      .filter((reference): reference is { dataUrl: string } => reference !== null)
+
+    const body = buildResponsesRequestBody({
+      input: { ...input, size: input.size.trim() || getDefaultImageSize(input.ratio) },
+      references
+    })
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json'
+    }
+    if (input.stream) headers.Accept = 'text/event-stream'
+
+    const attempt = createLinkedAbortController(scope.signal)
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        signal: attempt.signal,
+        body: JSON.stringify(body)
+      })
+      const contentType = response.headers.get('content-type') || ''
+      if (!response.ok) {
+        const responseText = await response.text()
+        const { payload, parseError } = this.parseResponse(responseText)
+        throw new ImageHttpError(payload.error?.message || `Image generation failed with HTTP ${response.status}.`, {
+          endpoint,
+          httpStatus: response.status,
+          httpStatusText: response.statusText,
+          responseError: payload.error,
+          responseBody: responseText,
+          parseError,
+          retryAfterSeconds: extractRetryAfterSeconds(response, responseText),
+          ...diagnostics
+        })
+      }
+
+      if (input.stream && contentType.includes('text/event-stream')) {
+        const streamed = await this.readStreamedImageData(response, attempt.controller)
+        if (streamed.images.length > 0 || scope.signal.aborted) {
+          return { images: streamed.images, diagnostics }
+        }
+
+        const nextDiagnostics = withStreamFallbackDiagnostics(
+          diagnostics,
+          streamed.timedOut ? 'stream-idle-timeout' : 'stream-empty'
+        )
+        return this.requestImageResponsesBatch(endpoint, apiKey, disableStreaming(input), referenceImages, scope, nextDiagnostics)
+      }
+
+      const responseText = await response.text()
+      const parsed = this.parseResponse(responseText)
+      const payload = parsed.payload as unknown
+      const images = extractImageResponseData(payload)
+      return { images, diagnostics }
     } finally {
       attempt.cleanup()
     }
@@ -892,6 +976,66 @@ function disableStreaming(input: GenerateImageInput): GenerateImageInput {
     stream: false,
     partialImages: undefined
   }
+}
+
+function resolveEndpoint(baseURL: string, apiMode: ImageApiMode | undefined, generationMode: GenerationMode): string {
+  const mode = apiMode || DEFAULT_IMAGE_API_MODE
+  if (mode === 'responses') return buildResponsesEndpoint(baseURL)
+  return generationMode === 'image-to-image' ? buildImageEditEndpoint(baseURL) : buildImageEndpoint(baseURL)
+}
+
+function referenceImageToDataUrl(reference: ReferenceImage): { dataUrl: string } | null {
+  if (!reference.filePath) return null
+  const buffer = readFileSync(reference.filePath)
+  const mimeType = reference.mimeType || 'image/png'
+  return { dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}` }
+}
+
+function extractRetryAfterSeconds(response: Response, responseText: string): number | undefined {
+  const headerValue = response.headers.get('retry-after')
+  if (headerValue) {
+    const numeric = Number(headerValue)
+    if (Number.isFinite(numeric) && numeric > 0) return numeric
+    const parsedDate = Date.parse(headerValue)
+    if (Number.isFinite(parsedDate)) {
+      const seconds = Math.max(0, Math.round((parsedDate - Date.now()) / 1000))
+      if (seconds > 0) return seconds
+    }
+  }
+  const trimmed = responseText.trim()
+  if (!trimmed) return undefined
+  try {
+    return findRetryAfter(JSON.parse(trimmed))
+  } catch {
+    return undefined
+  }
+}
+
+function findRetryAfter(value: unknown, visited: Set<object> = new Set<object>()): number | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  if (visited.has(value as object)) return undefined
+  visited.add(value as object)
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findRetryAfter(item, visited)
+      if (found != null) return found
+    }
+    return undefined
+  }
+  const record = value as Record<string, unknown>
+  for (const key of ['retry_after', 'retryAfter', 'retry_after_seconds']) {
+    const raw = record[key]
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw
+    if (typeof raw === 'string' && raw.trim()) {
+      const numeric = Number(raw)
+      if (Number.isFinite(numeric) && numeric > 0) return numeric
+    }
+  }
+  for (const child of Object.values(record)) {
+    const found = findRetryAfter(child, visited)
+    if (found != null) return found
+  }
+  return undefined
 }
 
 function buildGenerationTimeoutMessage(timeoutSeconds: number): string {

@@ -4,6 +4,7 @@ export type ImageOutputFormat = 'png' | 'jpeg' | 'webp'
 export type ImageBackground = 'auto' | 'opaque'
 export type ImageModeration = 'auto' | 'low'
 export type ImageInputFidelity = 'low' | 'high'
+export type ImageApiMode = 'images' | 'responses'
 export type ImageStatus = 'succeeded' | 'failed'
 export type GenerationRunStatus = 'running' | ImageStatus
 export type GenerationMode = 'text-to-image' | 'image-to-image'
@@ -174,6 +175,7 @@ export type ProviderSettings = {
   apiKeyStored: boolean
   defaultModel: string
   promptModel: string
+  apiMode: ImageApiMode
   insecureStorage: boolean
 }
 
@@ -182,6 +184,7 @@ export type ProviderSettingsUpdate = {
   apiKey?: string | null
   defaultModel?: string
   promptModel?: string
+  apiMode?: ImageApiMode
 }
 
 export type GenerateImageResult = {

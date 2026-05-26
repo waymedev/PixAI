@@ -1,8 +1,11 @@
 import { useEffect, useState, type JSX } from 'react'
 import { CircleHelp, Settings } from 'lucide-react'
 import {
+  DEFAULT_IMAGE_API_MODE,
   DEFAULT_IMAGE_OUTPUT_FORMAT,
   MAX_IMAGE_MAX_RETRIES,
+  IMAGE_API_MODE_LABELS,
+  IMAGE_API_MODES,
   IMAGE_BACKGROUNDS,
   IMAGE_INPUT_FIDELITIES,
   IMAGE_MODERATIONS,
@@ -19,7 +22,7 @@ import {
   supportsImageInputFidelity
 } from '@shared/image-options'
 import { DEFAULT_PROMPT_MODEL } from '@shared/prompt-options'
-import type { ImageQuality, ImageRatio } from '@shared/types'
+import type { ImageApiMode, ImageQuality, ImageRatio } from '@shared/types'
 import { useAppStore } from '@renderer/store/app-store'
 import { GallerySelect } from '@renderer/components/gallery/GallerySelect'
 
@@ -33,6 +36,7 @@ export function SettingsPanel(): JSX.Element {
   const [baseURL, setBaseURL] = useState(settings?.baseURL || 'https://api.openai.com')
   const [defaultModel, setDefaultModel] = useState(settings?.defaultModel || 'gpt-image-2')
   const [promptModel, setPromptModel] = useState(settings?.promptModel || DEFAULT_PROMPT_MODEL)
+  const [apiMode, setApiMode] = useState<ImageApiMode>(settings?.apiMode || DEFAULT_IMAGE_API_MODE)
   const [apiKey, setApiKey] = useState('')
 
   useEffect(() => {
@@ -40,6 +44,7 @@ export function SettingsPanel(): JSX.Element {
       setBaseURL(settings.baseURL)
       setDefaultModel(settings.defaultModel)
       setPromptModel(settings.promptModel)
+      setApiMode(settings.apiMode || DEFAULT_IMAGE_API_MODE)
     }
   }, [settings])
 
@@ -80,11 +85,31 @@ export function SettingsPanel(): JSX.Element {
             <span>提示词助手模型</span>
             <input className="input-control" value={promptModel} onChange={(event) => setPromptModel(event.target.value)} />
           </label>
+          <label className="field">
+            <span className="field-label-with-help">
+              <span>图片接口模式</span>
+              <button
+                type="button"
+                className="info-icon"
+                title="选择调用 /v1/images 还是 /v1/responses (image_generation 工具) 适配第三方网关。"
+                aria-label="图片接口模式说明"
+              >
+                <CircleHelp size={14} />
+              </button>
+            </span>
+            <GallerySelect
+              value={apiMode}
+              options={IMAGE_API_MODES.map((value) => ({ value, label: IMAGE_API_MODE_LABELS[value] }))}
+              ariaLabel="图片接口模式"
+              className="settings-select"
+              onChange={(value) => setApiMode(value as ImageApiMode)}
+            />
+          </label>
           {settings?.insecureStorage ? <div className="status-error">当前系统无法加密，API Key 已降级保存在本地设置文件中。</div> : null}
           <button
             className="primary full"
             onClick={() => {
-              void updateSettings({ baseURL, defaultModel, promptModel, apiKey: apiKey.trim() ? apiKey : undefined })
+              void updateSettings({ baseURL, defaultModel, promptModel, apiMode, apiKey: apiKey.trim() ? apiKey : undefined })
               setApiKey('')
             }}
           >
