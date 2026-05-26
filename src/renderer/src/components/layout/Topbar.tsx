@@ -1,11 +1,25 @@
 import type { JSX } from 'react'
 import { BookOpen, Image as ImageIcon, PanelRightClose, PanelRightOpen, PencilLine, Plus } from 'lucide-react'
+import {
+  buildImageEditEndpoint,
+  buildImageEndpoint,
+  buildResponsesEndpoint,
+  DEFAULT_IMAGE_API_MODE
+} from '@shared/image-options'
 import { useAppStore } from '@renderer/store/app-store'
 import logoUrl from '@renderer/assets/icon.png'
 
 export function Topbar(): JSX.Element {
-  const { settings, settingsVisible, view, setView, toggleSettings, createConversation } = useAppStore()
-  const endpoint = `${settings?.baseURL || 'https://api.openai.com'}/v1/images/generations`
+  const { settings, conversations, activeConversationId, settingsVisible, view, setView, toggleSettings, createConversation } = useAppStore()
+  const conversation = conversations.find((item) => item.id === activeConversationId) || null
+  const isImageToImage = (conversation?.referenceImages.length || 0) > 0
+  const baseURL = settings?.baseURL || 'https://api.openai.com'
+  const apiMode = settings?.apiMode || DEFAULT_IMAGE_API_MODE
+  const endpoint = apiMode === 'responses'
+    ? buildResponsesEndpoint(baseURL)
+    : isImageToImage
+      ? buildImageEditEndpoint(baseURL)
+      : buildImageEndpoint(baseURL)
 
   return (
     <header className="topbar">
