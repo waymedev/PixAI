@@ -1,5 +1,6 @@
 import type {
   GenerateImageInput,
+  ImageApiMode,
   ImageBackground,
   ImageInputFidelity,
   ImageModeration,
@@ -19,6 +20,12 @@ export const IMAGE_OUTPUT_FORMATS: ImageOutputFormat[] = ['jpeg', 'png', 'webp']
 export const IMAGE_BACKGROUNDS: ImageBackground[] = ['auto', 'opaque']
 export const IMAGE_MODERATIONS: ImageModeration[] = ['auto', 'low']
 export const IMAGE_INPUT_FIDELITIES: ImageInputFidelity[] = ['low', 'high']
+export const IMAGE_API_MODES: ImageApiMode[] = ['images', 'responses']
+export const DEFAULT_IMAGE_API_MODE: ImageApiMode = 'images'
+export const IMAGE_API_MODE_LABELS: Record<ImageApiMode, string> = {
+  images: '/v1/images (默认)',
+  responses: '/v1/responses (image_generation 工具)'
+}
 export const IMAGE_QUALITY_LABELS: Record<ImageQuality, string> = {
   auto: '自动',
   low: '低',
@@ -187,5 +194,78 @@ export function buildImageRequestBody(input: GenerateImageInput): Record<string,
   const partialImages = toOptionalNumber(input.partialImages)
   if (input.stream) body.stream = true
   if (input.stream && partialImages != null && partialImages > 0) body.partial_images = partialImages
+  return body
+}
+
+export function buildResponsesEndpoint(baseURL: string): string {
+  const normalized = baseURL.trim().replace(/\/+$/, '')
+  return `${normalized}/v1/responses`
+}
+
+export type ResponsesImageReference = {
+  dataUrl: string
+}
+
+export type ResponsesRequestBodyOptions = {
+  input: GenerateImageInput
+  references?: ResponsesImageReference[]
+  mask?: ResponsesImageReference | null
+}
+
+const RESPONSES_IMAGE_INSTRUCTION_PREFIX =
+  'Generate the image now using the image_generation tool. ' +
+  'Do not rewrite, translate, explain, or list prompt variants.'
+const RESPONSES_MASK_INSTRUCTION =
+  'The next image is an edit mask/reference. Preserve the unmasked parts of the source image as much as possible ' +
+  'and change only the region indicated by the mask.'
+
+export function buildResponsesInstruction(prompt: string): string {
+  return `${RESPONSES_IMAGE_INSTRUCTION_PREFIX} Image prompt: ${prompt}`
+}
+
+export function buildResponsesInput(
+  prompt: string,
+  references: ResponsesImageReference[] = [],
+  mask: ResponsesImageReference | null = null
+): string | Array<{ role: 'user'; content: Array<Record<string, unknown>> }> {
+  const instruction = buildResponsesInstruction(prompt)
+  if (references.length === 0 && !mask) return instruction
+
+  const content: Array<Record<string, unknown>> = [{ type: 'input_text', text: instruction }]
+  for (const reference of references) {
+    content.push({ type: 'input_image', image_url: reference.dataUrl })
+  }
+  if (mask) {
+    content.push({ type: 'input_text', text: RESPONSES_MASK_INSTRUCTION })
+    content.push({ type: 'input_image', image_url: mask.dataUrl })
+  }
+  return [{ role: 'user', content }]
+}
+
+export function buildResponsesRequestBody(options: ResponsesRequestBodyOptions): Record<string, unknown> {
+  const { input, references = [], mask = null } = options
+  const tool: Record<string, unknown> = {
+    type: 'image_generation',
+    size: input.size.trim() || getDefaultImageSize(input.ratio),
+    quality: input.quality
+  }
+  if (input.background) tool.background = input.background
+  if (input.moderation) tool.moderation = input.moderation
+  if (input.outputFormat) tool.output_format = input.outputFormat
+  const compression = toOptionalNumber(input.outputCompression)
+  if (compression != null) tool.output_compression = compression
+  const partialImages = toOptionalNumber(input.partialImages)
+  if (input.stream && partialImages != null && partialImages > 0) tool.partial_images = partialImages
+  if (input.inputFidelity && references.length > 0 && supportsImageInputFidelity(input.model)) {
+    tool.input_fidelity = input.inputFidelity
+  }
+
+  const body: Record<string, unknown> = {
+    model: input.model.trim() || DEFAULT_MODEL,
+    input: buildResponsesInput(input.prompt.trim(), references, mask),
+    tool_choice: { type: 'image_generation' },
+    tools: [tool]
+  }
+  if (input.stream) body.stream = true
   return body
 }

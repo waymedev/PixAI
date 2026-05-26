@@ -1,14 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { safeStorage } from 'electron'
-import { DEFAULT_MODEL } from '@shared/image-options'
+import { DEFAULT_IMAGE_API_MODE, DEFAULT_MODEL, IMAGE_API_MODES } from '@shared/image-options'
 import { DEFAULT_PROMPT_MODEL } from '@shared/prompt-options'
-import type { ProviderSettings, ProviderSettingsUpdate } from '@shared/types'
+import type { ImageApiMode, ProviderSettings, ProviderSettingsUpdate } from '@shared/types'
 
 type SettingsFile = {
   baseURL: string
   defaultModel: string
   promptModel: string
+  apiMode: ImageApiMode
   encryptedApiKey?: string
   plainApiKey?: string
   insecureStorage?: boolean
@@ -18,7 +19,12 @@ const defaultSettings: SettingsFile = {
   baseURL: 'https://api.openai.com',
   defaultModel: DEFAULT_MODEL,
   promptModel: DEFAULT_PROMPT_MODEL,
+  apiMode: DEFAULT_IMAGE_API_MODE,
   insecureStorage: false
+}
+
+function normalizeApiMode(value: unknown): ImageApiMode {
+  return IMAGE_API_MODES.includes(value as ImageApiMode) ? (value as ImageApiMode) : DEFAULT_IMAGE_API_MODE
 }
 
 export class SettingsStore {
@@ -32,6 +38,7 @@ export class SettingsStore {
       baseURL: settings.baseURL,
       defaultModel: settings.defaultModel,
       promptModel: settings.promptModel,
+      apiMode: settings.apiMode,
       apiKeyStored: Boolean(settings.encryptedApiKey || settings.plainApiKey),
       insecureStorage: Boolean(settings.insecureStorage)
     }
@@ -51,7 +58,8 @@ export class SettingsStore {
       ...current,
       ...(input.baseURL !== undefined ? { baseURL: input.baseURL.trim().replace(/\/+$/, '') || defaultSettings.baseURL } : {}),
       ...(input.defaultModel !== undefined ? { defaultModel: input.defaultModel.trim() || DEFAULT_MODEL } : {}),
-      ...(input.promptModel !== undefined ? { promptModel: input.promptModel.trim() || DEFAULT_PROMPT_MODEL } : {})
+      ...(input.promptModel !== undefined ? { promptModel: input.promptModel.trim() || DEFAULT_PROMPT_MODEL } : {}),
+      ...(input.apiMode !== undefined ? { apiMode: normalizeApiMode(input.apiMode) } : {})
     }
 
     if (input.apiKey !== undefined) {
@@ -74,7 +82,8 @@ export class SettingsStore {
   private read(): SettingsFile {
     if (!existsSync(this.filePath)) return defaultSettings
     try {
-      return { ...defaultSettings, ...JSON.parse(readFileSync(this.filePath, 'utf8')) }
+      const parsed = { ...defaultSettings, ...JSON.parse(readFileSync(this.filePath, 'utf8')) }
+      return { ...parsed, apiMode: normalizeApiMode(parsed.apiMode) }
     } catch {
       return defaultSettings
     }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_IMAGE_API_MODE,
   DEFAULT_IMAGE_OUTPUT_FORMAT,
+  IMAGE_API_MODE_LABELS,
+  IMAGE_API_MODES,
   IMAGE_BACKGROUND_LABELS,
   IMAGE_BACKGROUNDS,
   IMAGE_INPUT_FIDELITY_LABELS,
@@ -15,6 +18,9 @@ import {
   buildImageEditEndpoint,
   buildImageEndpoint,
   buildImageRequestBody,
+  buildResponsesEndpoint,
+  buildResponsesInput,
+  buildResponsesRequestBody,
   formatImageQuality,
   getDefaultImageSize,
   getImageSizeOptions,
@@ -122,5 +128,94 @@ describe('image options', () => {
       stream: true,
       partial_images: 3
     })
+  })
+
+  it('exposes Responses adapter mode metadata', () => {
+    expect(IMAGE_API_MODES).toEqual(['images', 'responses'])
+    expect(DEFAULT_IMAGE_API_MODE).toBe('images')
+    expect(IMAGE_API_MODE_LABELS.responses).toContain('/v1/responses')
+  })
+
+  it('normalizes baseURL into the responses endpoint', () => {
+    expect(buildResponsesEndpoint('https://example.test///')).toBe('https://example.test/v1/responses')
+  })
+
+  it('builds a Responses input as plain instruction string when no references or mask', () => {
+    const input = buildResponsesInput('mint glasshouse')
+    expect(typeof input).toBe('string')
+    expect(input as string).toContain('mint glasshouse')
+    expect(input as string).toContain('image_generation tool')
+  })
+
+  it('builds a Responses input message with references and a mask block when provided', () => {
+    const input = buildResponsesInput(
+      'edit me',
+      [{ dataUrl: 'data:image/png;base64,aaaa' }],
+      { dataUrl: 'data:image/png;base64,bbbb' }
+    )
+    expect(Array.isArray(input)).toBe(true)
+    const message = (input as Array<{ role: string; content: Array<Record<string, unknown>> }>)[0]
+    expect(message.role).toBe('user')
+    const types = message.content.map((entry) => entry.type)
+    expect(types).toEqual(['input_text', 'input_image', 'input_text', 'input_image'])
+    expect((message.content[1] as { image_url: string }).image_url).toBe('data:image/png;base64,aaaa')
+    expect((message.content[3] as { image_url: string }).image_url).toBe('data:image/png;base64,bbbb')
+    expect((message.content[2] as { text: string }).text.toLowerCase()).toContain('mask')
+  })
+
+  it('builds a Responses request body that exposes tool params and references', () => {
+    const body = buildResponsesRequestBody({
+      input: {
+        conversationId: 'c1',
+        prompt: '  river otter  ',
+        model: 'gpt-image-1',
+        ratio: '16:9',
+        size: '1792x1008',
+        quality: 'high',
+        n: 1,
+        outputFormat: 'jpeg',
+        outputCompression: 80,
+        background: 'opaque',
+        moderation: 'low',
+        stream: true,
+        partialImages: 2,
+        inputFidelity: 'high'
+      },
+      references: [{ dataUrl: 'data:image/png;base64,aaaa' }]
+    })
+    expect(body.model).toBe('gpt-image-1')
+    expect(body.stream).toBe(true)
+    expect(body.tool_choice).toEqual({ type: 'image_generation' })
+    const tool = (body.tools as Array<Record<string, unknown>>)[0]
+    expect(tool).toMatchObject({
+      type: 'image_generation',
+      size: '1792x1008',
+      quality: 'high',
+      background: 'opaque',
+      moderation: 'low',
+      output_format: 'jpeg',
+      output_compression: 80,
+      partial_images: 2,
+      input_fidelity: 'high'
+    })
+    expect(Array.isArray(body.input)).toBe(true)
+  })
+
+  it('omits input_fidelity when references are absent', () => {
+    const body = buildResponsesRequestBody({
+      input: {
+        conversationId: 'c1',
+        prompt: 'no refs',
+        model: 'gpt-image-1',
+        ratio: '1:1',
+        size: '1024x1024',
+        quality: 'auto',
+        n: 1,
+        inputFidelity: 'high'
+      }
+    })
+    const tool = (body.tools as Array<Record<string, unknown>>)[0]
+    expect(tool.input_fidelity).toBeUndefined()
+    expect(body.stream).toBeUndefined()
   })
 })

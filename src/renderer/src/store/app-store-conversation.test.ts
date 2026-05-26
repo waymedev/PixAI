@@ -112,7 +112,7 @@ describe('app store conversation defaults', () => {
       historyList: vi.fn(() => Promise.resolve([]))
     })
     useAppStore.setState({
-      settings: { baseURL: 'https://example.test', apiKeyStored: true, defaultModel: 'gpt-image-2', promptModel: 'gpt-5.4-mini', insecureStorage: false },
+      settings: { baseURL: 'https://example.test', apiKeyStored: true, defaultModel: 'gpt-image-2', promptModel: 'gpt-5.4-mini', apiMode: 'images', insecureStorage: false },
       conversations: [active],
       activeConversationId: active.id,
       runsByConversation: { [active.id]: [] },

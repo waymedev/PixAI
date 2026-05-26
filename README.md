@@ -22,6 +22,7 @@ PixAI 是一个桌面图片生成工作台，支持 Windows 和 macOS，使用 E
 
 - OpenAI-compatible 接口：配置 `baseURL`、`apiKey`、图片模型和提示词辅助模型。
 - 文生图与图生图：支持会话参考图，调用 `/v1/images/generations` 和 `/v1/images/edits`。
+- 可切换接口模式：支持 `/v1/images`（默认）与 `/v1/responses` 的 `image_generation` 工具调用，覆盖部分只暴露 Responses 接口的第三方网关。
 - 多会话工作台：每个会话独立保存 prompt 草稿、模型、比例、尺寸、质量、数量和高级参数。
 - 提示词库：内置场景模板，可检索、复制并一键套用到当前会话。
 - 并发生成与单图取消：当 `n > 1` 时并发请求，单张完成后立即写入历史并更新工作区。
@@ -190,6 +191,19 @@ POST {baseURL}/v1/responses
 ```
 
 图片生成请求由当前会话参数决定，包括 prompt、模型、尺寸、质量、输出格式、背景、审核等级、流式参数和参考图。提示词辅助功能使用 `/v1/responses`。
+
+### 图片接口模式
+
+在「服务配置」面板可切换图片接口模式：
+
+- **`/v1/images`（默认）**：标准 OpenAI 图像接口，文生图调用 `/v1/images/generations`，图生图调用 `/v1/images/edits`。
+- **`/v1/responses`**：通过 `/v1/responses` 的 `image_generation` 工具触发生图，适配只暴露 Responses 接口的第三方网关。文生图与图生图共用 `/v1/responses`，参考图以 `data:image/...;base64,...` 形式嵌入 `input` 消息中。
+
+两种模式共用同一套会话参数（`quality`、`size`、`output_format`、`background`、`moderation`、`partial_images`、`input_fidelity` 等）以及现有的重试、超时、流式 fallback 机制。Responses 模式下：
+
+- 请求体为 `{ "model", "tool_choice": { "type": "image_generation" }, "tools": [{ "type": "image_generation", ... }], "input" }`。
+- 流式输出会在请求头加上 `Accept: text/event-stream`，解析 `response.output_item.done` 等事件中的 `result` 字段（base64 PNG）。当 SSE 在空闲超时窗口内没有有效图像数据时，会自动回退到非流式请求。
+- HTTP 429 / 5xx 错误会进入现有的重试循环，并将响应里的 `Retry-After` 头或 JSON 中的 `retry_after` 字段写入 `errorDetails.retryAfterSeconds`，方便排查限流问题。
 
 ## 测试与质量
 
